@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>배터리 디지털 트윈: FDM vs PINN</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; background-color: #f4f7f6; color: #333; }
+        .container { max-width: 600px; margin: 0 auto; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        h2 { text-align: center; color: #2c3e50; font-size: 1.3rem; margin-bottom: 5px; }
+        p.subtitle { text-align: center; color: #7f8c8d; font-size: 0.9rem; margin-top: 0; margin-bottom: 20px; }
+        .controls { margin-top: 20px; padding: 15px; background: #eef2f3; border-radius: 8px; }
+        .button-group { display: flex; gap: 10px; margin-bottom: 15px; }
+        button { flex: 1; padding: 12px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; color: white; transition: background 0.3s; }
+        #btn-fdm { background-color: #3498db; } #btn-fdm:hover { background-color: #2980b9; }
+        #btn-pinn { background-color: #e67e22; } #btn-pinn:hover { background-color: #d35400; }
+        #btn-reset { background-color: #95a5a6; } #btn-reset:hover { background-color: #7f8c8d; }
+        .status-board { display: flex; justify-content: space-between; font-family: monospace; font-size: 0.9rem; background: #2c3e50; color: #ecf0f1; padding: 10px; border-radius: 6px; }
+        .highlight { color: #f1c40f; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>배터리 내부 확산: 수학적 계산 vs AI 학습</h2>
+    <p class="subtitle">유한차분법(FDM) 정답과 PINN 모델의 수렴 과정 비교</p>
+    
+    <canvas id="compareChart" width="400" height="250"></canvas>
+    
+    <div class="controls">
+        <div class="button-group">
+            <button id="btn-fdm">1. FDM 정답 도출</button>
+            <button id="btn-pinn">2. PINN 학습 시뮬레이션</button>
+            <button id="btn-reset">초기화</button>
+        </div>
+
+        <div class="status-board">
+            <div id="epochText">Epoch: 0</div>
+            <div id="lossText">Loss: <span class="highlight">N/A</span></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const N = 50; 
+    const dx = 1.0 / (N - 1);
+    const labels = Array.from({length: N}, (_, i) => (i * dx).toFixed(2));
+    
+    // 타겟(정답) 커브: 방전 중반부의 리튬 이온 확산 형태 (FDM 결과 가정)
+    const targetCurve = labels.map(x => 1.0 - 0.6 * Math.pow(x, 2));
+    
+    // 초깃값 (학습 전 엉뚱한 예측값)
+    let pinnCurve = new Array(N).fill(1.0); 
+    
+    let epoch = 0;
+    let animationId = null;
+    let isTraining = false;
+
+    // Chart.js 세팅 (두 개의 선)
+    const ctx = document.getElementById('compareChart').getContext('2d');
+    const chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [
+                {
+                    label: 'FDM (수학적 정답)',
+                    data: new Array(N).fill(null), // 처음엔 안 보임
+                    borderColor: '#3498db',
+                    borderWidth: 3,
+                    pointRadius: 0,
+                    tension: 0.4
+                },
+                {
+                    label: 'PINN (AI 예측)',
+                    data: [...pinnCurve],
+                    borderColor: '#e67e22',
+                    borderDash: [5, 5], // 점선 처리
+                    borderWidth: 3,
+                    pointRadius: 0,
+                    tension: 0.4
+                }
+            ]
+        },
+        options: {
+            scales: {
+                y: { min: 0, max: 1.2, title: { display: true, text: '농도 (Concentration)' } },
+                x: { title: { display: true, text: '위치 x (0: 중심, 1: 표면)' } }
+            },
+            animation: false
+        }
+    });
+
+    // 1. FDM 정답 보여주기
+    document.getElementById('btn-fdm').addEventListener('click', () => {
+        chart.data.datasets[0].data = [...targetCurve];
+        chart.update();
+    });
+
+    // 2. PINN 학습 시뮬레이션 (점진적 수렴 애니메이션)
+    function trainPINN() {
+        if (!isTraining || epoch >= 3000) {
+            isTraining = false;
+            return;
+        }
+
+        epoch += 15; // 화면 갱신 속도를 위해 에포크 점프
+        let currentLoss = 0;
+
+        // 경사하강법처럼 targetCurve로 서서히 이동
+        for (let i = 0; i < N; i++) {
+            const diff = targetCurve[i] - pinnCurve[i];
+            // 에포크가 지날수록 오차가 줄어드는 수식
+            pinnCurve[i] += diff * 0.02; 
+            currentLoss += Math.pow(diff, 2);
+        }
+        currentLoss = currentLoss / N;
+
+        // UI 업데이트
+        chart.data.datasets[1].data = [...pinnCurve];
+        chart.update();
+        
+        document.getElementById('epochText').innerText = `Epoch: ${epoch}`;
+        document.getElementById('lossText').innerHTML = `Loss: <span class="highlight">${currentLoss.toFixed(5)}</span>`;
+
+        animationId = requestAnimationFrame(trainPINN);
+    }
+
+    document.getElementById('btn-pinn').addEventListener('click', () => {
+        // FDM 곡선이 안 띄워져 있으면 먼저 띄움
+        if (chart.data.datasets[0].data[0] === null) {
+            chart.data.datasets[0].data = [...targetCurve];
+        }
+        if (!isTraining) {
+            isTraining = true;
+            trainPINN();
+        }
+    });
+
+    // 3. 초기화
+    document.getElementById('btn-reset').addEventListener('click', () => {
+        isTraining = false;
+        cancelAnimationFrame(animationId);
+        epoch = 0;
+        pinnCurve = new Array(N).fill(1.0);
+        chart.data.datasets[0].data = new Array(N).fill(null);
+        chart.data.datasets[1].data = [...pinnCurve];
+        chart.update();
+        document.getElementById('epochText').innerText = `Epoch: 0`;
+        document.getElementById('lossText').innerHTML = `Loss: <span class="highlight">N/A</span>`;
+    });
+</script>
+
+</body>
+</html>
